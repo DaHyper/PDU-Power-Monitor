@@ -19,6 +19,14 @@
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+button {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 body {
   font-family: var(--font);
   background: var(--bg);
@@ -534,6 +542,17 @@ body {
   gap: 0.75rem;
 }
 
+.form-row > label {
+  min-width: 0;
+}
+
+.form-row input,
+.form-row select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .hold-settings {
   margin-top: 0.875rem;
 }
@@ -648,6 +667,33 @@ input:focus, select:focus {
   display: flex;
   gap: 0.5rem;
   flex-wrap: wrap;
+  position: relative;
+  z-index: 2;
+}
+
+.expiry-presets .btn.active {
+  background: var(--surface-3);
+  border-color: var(--green);
+  color: var(--text);
+}
+
+.api-key-message {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.api-key-message.error {
+  background: var(--red-dim);
+  color: var(--red);
+  border: 1px solid var(--red);
+}
+
+.api-key-message.success {
+  background: var(--green-dim);
+  color: var(--green);
+  border: 1px solid var(--green);
 }
 
 .api-key-reveal {
@@ -656,7 +702,7 @@ input:focus, select:focus {
   color: var(--text);
   border-radius: 8px;
   padding: 1rem;
-  margin-bottom: 1rem;
+  margin-top: 0.75rem;
 }
 
 .api-key-reveal strong {
@@ -809,26 +855,40 @@ input:focus, select:focus {
 }
 
 .history-ranges {
-  display: flex;
-  gap: 0.35rem;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
   flex-wrap: wrap;
 }
 
 .history-ranges button {
-  font-family: inherit;
-  font-size: 0.75rem;
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.45rem 0.8rem;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-muted);
-  cursor: pointer;
+}
+
+.history-ranges button:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .history-ranges button.active {
-  background: var(--surface-3);
-  color: var(--text);
-  border-color: var(--text-muted);
+  background: var(--green);
+  color: #0a1a12;
+  border-color: var(--green);
+}
+
+.history-ranges button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 
 .period-stats {

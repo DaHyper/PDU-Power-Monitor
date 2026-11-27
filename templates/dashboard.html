@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Rack Power Monitor — Dashboard</title>
-  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/style.css?v=2">
 </head>
 <body>
   <div class="app">
@@ -35,13 +35,13 @@
     <main class="main">
       <div id="maintenance-banner" class="maintenance-banner" hidden></div>
       <div class="history-toolbar">
-        <span class="history-toolbar-label">History</span>
-        <div class="history-ranges" id="history-ranges">
-          <button type="button" data-range="24h" class="active">24h</button>
-          <button type="button" data-range="hourly">Hourly</button>
-          <button type="button" data-range="daily">Daily</button>
-          <button type="button" data-range="weekly">Weekly</button>
-          <button type="button" data-range="monthly">Monthly</button>
+        <span class="history-toolbar-label" id="history-label">Last 24 hours</span>
+        <div class="history-ranges" id="history-ranges" role="group" aria-label="History range">
+          <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
+          <button type="button" data-range="hourly" aria-pressed="false">Hourly</button>
+          <button type="button" data-range="daily" aria-pressed="false">Daily</button>
+          <button type="button" data-range="weekly" aria-pressed="false">Weekly</button>
+          <button type="button" data-range="monthly" aria-pressed="false">Monthly</button>
         </div>
       </div>
       <div class="rack-grid" id="rack-grid">
@@ -70,6 +70,6 @@
     </footer>
   </div>
 
-  <script src="/static/js/dashboard.js"></script>
+  <script src="/static/js/dashboard.js?v=2"></script>
 </body>
 </html>

@@ -543,9 +543,38 @@ function refreshExpiryMin() {
 }
 
 function setExpiryDays(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  document.getElementById("api-key-expires").value = isoToLocalInput(d.toISOString());
+  const input = document.getElementById("api-key-expires");
+  const when = new Date();
+  when.setSeconds(0, 0);
+  when.setDate(when.getDate() + days);
+  const formatted = isoToLocalInput(when.toISOString());
+  input.value = formatted;
+  if (input.value !== formatted) {
+    input.valueAsNumber = Date.UTC(
+      when.getFullYear(),
+      when.getMonth(),
+      when.getDate(),
+      when.getHours(),
+      when.getMinutes()
+    );
+  }
+  document.querySelectorAll("[data-expiry-days]").forEach((btn) => {
+    const selected = Number(btn.dataset.expiryDays) === days;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", selected ? "true" : "false");
+  });
+}
+
+function showApiKeyMessage(msg, ok) {
+  const el = document.getElementById("api-key-message");
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = msg;
+  el.className = `api-key-message ${ok ? "success" : "error"}`;
 }
 
 async function loadApiKeys() {
@@ -657,6 +686,9 @@ function showApiKeyReveal(secret) {
     box.innerHTML = "";
     box.hidden = true;
   });
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  input.focus();
+  input.select();
 }
 
 async function errorDetail(res) {
@@ -665,14 +697,37 @@ async function errorDetail(res) {
   return "Request failed.";
 }
 
+document.getElementById("api-key-presets").addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-expiry-days]");
+  if (!btn) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const days = parseInt(btn.dataset.expiryDays, 10);
+  if (!Number.isFinite(days)) return;
+  setExpiryDays(days);
+  showApiKeyMessage("", true);
+});
+
 document.getElementById("api-key-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   refreshExpiryMin();
+  const name = document.getElementById("api-key-name").value.trim();
+  const expiresValue = document.getElementById("api-key-expires").value;
+  if (!name) {
+    showApiKeyMessage("Enter a key name.", false);
+    document.getElementById("api-key-name").focus();
+    return;
+  }
+  if (!expiresValue) {
+    showApiKeyMessage("Pick an expiration. Use 30 days, 90 days, 180 days, or 1 year.", false);
+    return;
+  }
   const button = document.getElementById("api-key-create");
   button.disabled = true;
+  showApiKeyMessage("", true);
   const body = {
-    name: document.getElementById("api-key-name").value,
-    expires_at: localInputToIso(document.getElementById("api-key-expires").value),
+    name,
+    expires_at: localInputToIso(expiresValue),
     description: document.getElementById("api-key-description").value,
   };
   try {
@@ -683,27 +738,27 @@ document.getElementById("api-key-form").addEventListener("submit", async (event)
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showStatus(typeof data.detail === "string" ? data.detail : "Could not create API key.", false);
+      const detail = typeof data.detail === "string" ? data.detail : "Could not create API key.";
+      showApiKeyMessage(detail, false);
       return;
     }
     if (!data.key) {
-      showStatus("The key was saved without returning a secret. Revoke it and create another.", false);
+      showApiKeyMessage("The key was saved without returning a secret. Revoke it and create another.", false);
       await loadApiKeys();
       return;
     }
     document.getElementById("api-key-form").reset();
+    document.querySelectorAll("[data-expiry-days]").forEach((btn) => {
+      btn.classList.remove("active");
+      btn.setAttribute("aria-pressed", "false");
+    });
     showApiKeyReveal(data.key);
     await loadApiKeys();
-    showStatus("API key saved. Copy it now — it will not be shown again.", true);
   } catch (err) {
-    showStatus(err.message, false);
+    showApiKeyMessage(err.message, false);
   } finally {
     button.disabled = false;
   }
-});
-
-document.querySelectorAll("[data-expiry-days]").forEach((btn) => {
-  btn.addEventListener("click", () => setExpiryDays(parseInt(btn.dataset.expiryDays, 10)));
 });
 
 async function saveApiKeyEdit(event, form) {

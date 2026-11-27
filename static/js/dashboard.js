@@ -46,13 +46,23 @@ function chartSeries(samples, periods) {
   if (chartRange === "24h") {
     return { label: CHART_LABELS["24h"], points: samples || [] };
   }
-  const buckets = periods[chartRange] || [];
+  const buckets = Array.isArray(periods?.[chartRange]) ? periods[chartRange] : [];
   return {
     label: CHART_LABELS[chartRange] || chartRange,
     points: buckets
       .filter((bucket) => bucket.avg_kw != null)
       .map((bucket) => ({ t: bucket.start, kw: bucket.avg_kw })),
   };
+}
+
+function syncRangeButtons() {
+  document.querySelectorAll("#history-ranges button").forEach((el) => {
+    const on = el.dataset.range === chartRange;
+    el.classList.toggle("active", on);
+    el.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  const label = document.getElementById("history-label");
+  if (label) label.textContent = CHART_LABELS[chartRange] || "History";
 }
 
 function renderPeriodStats(periods) {
@@ -281,11 +291,9 @@ async function init() {
 
 document.getElementById("history-ranges").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-range]");
-  if (!button) return;
+  if (!button || button.dataset.range === chartRange) return;
   chartRange = button.dataset.range;
-  document.querySelectorAll("#history-ranges button").forEach((el) => {
-    el.classList.toggle("active", el === button);
-  });
+  syncRangeButtons();
   if (lastData) render(lastData);
 });
 
