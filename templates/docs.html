@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rack Power Monitor — API docs</title>
+  <link rel="stylesheet" href="/static/css/style.css?v=3">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="header-left">
+        <div class="logo">
+          <span class="logo-icon">⚡</span>
+          <div>
+            <h1>API docs</h1>
+            <p class="subtitle">Dashboard routes and the external read API</p>
+          </div>
+        </div>
+      </div>
+      <nav class="header-nav">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/config" class="nav-link">Configuration</a>
+        <a href="/docs" class="nav-link active">API docs</a>
+      </nav>
+    </header>
+
+    <main class="main">
+      <div class="docs-layout">
+        <nav class="docs-toc" aria-label="On this page">
+          <a href="#overview">Overview</a>
+          <a href="#auth">Authentication</a>
+          <a href="#v1-power">GET /v1/power</a>
+          <a href="#v1-pdus">GET /v1/pdus</a>
+          <a href="#v1-history">GET /v1/history</a>
+          <a href="#dashboard">Dashboard API</a>
+          <a href="#status">Status</a>
+          <a href="#config-api">Config</a>
+          <a href="#pdu-test">PDU test</a>
+          <a href="#alerts">Alerts</a>
+          <a href="#keys">API keys</a>
+        </nav>
+
+        <article class="docs-content">
+          <h2 id="overview">Overview</h2>
+          <p>The server exposes two HTTP surfaces. The dashboard and configuration UI use <code>/api</code> with no authentication. External callers use <code>/v1</code>, which requires an API key. A machine-readable schema is at <a href="/openapi.json">/openapi.json</a>.</p>
+          <p>Paths below are relative to this server. The default listen address is <code>http://localhost:8080</code>.</p>
+
+          <h2 id="auth">Authentication</h2>
+          <p><code>/v1/*</code> needs a key created on the Configuration page (<code>POST /api/keys</code>). The secret is returned once, starts with <code>rpm_</code>, and is stored only as a hash. Send it either way:</p>
+          <pre><code>curl -H "X-API-Key: rpm_..." http://localhost:8080/v1/power
+curl -H "Authorization: Bearer rpm_..." http://localhost:8080/v1/power</code></pre>
+          <div class="docs-table-wrap">
+            <table class="docs-table">
+              <thead>
+                <tr><th>Status</th><th>Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>401</td><td>Missing, invalid, or expired key. Body is <code>{"detail":"..."}</code>.</td></tr>
+                <tr><td>400</td><td>Bad query or body.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p><code>/api/*</code> has no key check. Treat it as local admin.</p>
+
+          <h2 id="external">External API</h2>
+          <p>Read-only. Keys cannot change config or force a poll. Power values are kilowatts, rounded to 3 decimals. <code>null</code> means that rack or PDU has no current reading.</p>
+
+          <h3 id="v1-power"><span class="method get">GET</span> <code>/v1/power</code></h3>
+          <p>Current draw per rack, plus the sum of racks that have a reading.</p>
+          <pre><code>{
+  "total_kw": 4.82,
+  "racks": [
+    { "name": "Rack A", "power_kw": 2.41 },
+    { "name": "Rack B", "power_kw": 2.41 }
+  ]
+}</code></pre>
+
+          <h3 id="v1-pdus"><span class="method get">GET</span> <code>/v1/pdus</code></h3>
+          <p>Current draw per PDU. Unreachable or stale PDUs come back as <code>power_kw: null</code>.</p>
+          <pre><code>{
+  "pdus": [
+    { "rack": "Rack A", "name": "PDU A1", "power_kw": 1.2 },
+    { "rack": "Rack A", "name": "PDU A2", "power_kw": 1.21 }
+  ]
+}</code></pre>
+
+          <h3 id="v1-history"><span class="method get">GET</span> <code>/v1/history</code></h3>
+          <p>Saved series for every rack, the same data the dashboard charts.</p>
+          <p>Query <code>range</code> (optional): <code>24h</code>, <code>hourly</code>, <code>daily</code>, <code>weekly</code>, <code>monthly</code>. Omit it to get every series. Anything else is 400: <code>range must be one of: 24h, hourly, daily, weekly, monthly</code>.</p>
+          <p><code>24h</code> is raw samples. The other ranges are buckets. Periods use the server's local timezone. Weeks start Monday. A gap longer than three poll intervals is not counted as continuous load.</p>
+          <pre><code>{
+  "racks": [
+    {
+      "name": "Rack A",
+      "samples": [{ "t": "2026-11-27T21:00:00+00:00", "kw": 2.41 }],
+      "hourly": [
+        {
+          "start": "2026-11-27T16:00:00-05:00",
+          "avg_kw": 2.4,
+          "min_kw": 2.1,
+          "max_kw": 2.7,
+          "kwh": 2.4,
+          "samples": 60
+        }
+      ],
+      "daily": [],
+      "weekly": [],
+      "monthly": []
+    }
+  ]
+}</code></pre>
+          <p>With <code>?range=daily</code>, each rack is only <code>{ "name", "daily" }</code>. <code>?range=24h</code> returns the sample list under the key <code>samples</code>.</p>
+          <p>Retention: 24 hours of samples (max 3000 points), 14 days of hours, 400 days, 104 weeks, 36 months.</p>
+
+          <h2 id="dashboard">Dashboard API</h2>
+          <p>These back the UI. No authentication.</p>
+          <div class="docs-table-wrap">
+            <table class="docs-table">
+              <thead>
+                <tr><th>Method</th><th>Path</th><th>What it does</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="method get">GET</span></td><td><code>/api/status</code></td><td>Latest readings, history, and maintenance flags</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/refresh</code></td><td>Poll every PDU now and return the same shape</td></tr>
+                <tr><td><span class="method get">GET</span></td><td><code>/api/config</code></td><td>Current config. SMTP and SNMPv3 passwords are <code>********</code></td></tr>
+                <tr><td><span class="method put">PUT</span></td><td><code>/api/config</code></td><td>Partial update. Omitted fields stay as they are</td></tr>
+                <tr><td><span class="method get">GET</span></td><td><code>/api/config/export</code></td><td>Download full YAML, secrets included</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/config/import</code></td><td>Upload a YAML file and apply it</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/test/pdu</code></td><td>SNMP-test one host</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/test/pdu/all</code></td><td>SNMP-test every configured PDU</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/test/smtp</code></td><td>Send a test email</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/test/webhooks</code></td><td>Send a test webhook</td></tr>
+                <tr><td><span class="method get">GET</span></td><td><code>/api/keys</code></td><td>List keys. Never includes the secret</td></tr>
+                <tr><td><span class="method post">POST</span></td><td><code>/api/keys</code></td><td>Create a key. Secret is in this response only</td></tr>
+                <tr><td><span class="method patch">PATCH</span></td><td><code>/api/keys/{id}</code></td><td>Rename, change the note, or set a new expiration</td></tr>
+                <tr><td><span class="method delete">DELETE</span></td><td><code>/api/keys/{id}</code></td><td>Revoke a key</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="status"><span class="method get">GET</span> <code>/api/status</code> and <span class="method post">POST</span> <code>/api/refresh</code></h3>
+          <pre><code>{
+  "racks": [
+    {
+      "name": "Rack A",
+      "description": "Row 1 · Slots 1-2",
+      "power_kw": 2.41,
+      "warning_kw": 2.5,
+      "critical_kw": 3.0,
+      "status": "ok",
+      "headroom_kw": 0.59,
+      "percent_of_limit": 80.3,
+      "pdus": [
+        {
+          "name": "PDU A1",
+          "host": "10.0.1.11",
+          "power_kw": 1.2,
+          "energy_kwh": 12.4,
+          "status": "ok",
+          "last_poll": "2026-11-27T22:14:00+00:00",
+          "error": null
+        }
+      ]
+    }
+  ],
+  "last_poll": "2026-11-27T22:14:00+00:00",
+  "poll_interval_seconds": 60,
+  "history": { "Rack A": [{ "t": "...", "kw": 2.41 }] },
+  "periods": {},
+  "maintenance_enabled": false,
+  "maintenance_message": "",
+  "alerts_silenced": false
+}</code></pre>
+          <p>Rack <code>status</code>: <code>ok</code>, <code>warning</code>, <code>critical</code>, <code>unknown</code>. PDU <code>status</code>: <code>ok</code>, <code>unreachable</code>, <code>stale</code>. Rack kW is the sum of reachable PDUs only. A down PDU is never counted as zero.</p>
+          <p><code>history</code> is the last 24 hours (<code>t</code>, <code>kw</code>). <code>periods</code> is keyed by rack name and holds <code>hourly</code>, <code>daily</code>, <code>weekly</code>, <code>monthly</code> bucket lists, plus the current <code>hour</code>, <code>day</code>, <code>week</code>, and <code>month</code> bucket (or <code>null</code>). Bucket fields match <code>/v1/history</code>.</p>
+
+          <h3 id="config-api">Config</h3>
+          <p><span class="method put">PUT</span> <code>/api/config</code> accepts any subset of: <code>poll_interval_seconds</code>, <code>alert_cooldown_minutes</code>, <code>alert_hold_enabled</code>, <code>alert_hold_minutes</code>, <code>snmp</code>, <code>racks</code>, <code>smtp</code>, <code>webhooks</code>, <code>maintenance</code>, <code>server</code>. Response is <code>{"ok": true, "config": { ... }}</code>. A password of <code>********</code> keeps the stored secret.</p>
+          <p><span class="method post">POST</span> <code>/api/config/import</code> is <code>multipart/form-data</code> with a YAML file field. Same success shape. Bad YAML is 400.</p>
+          <p><span class="method get">GET</span> <code>/api/config/export</code> returns <code>application/x-yaml</code> as <code>rack-power-monitor-config.yaml</code>, including <code>api_keys</code> hashes. <span class="method get">GET</span> <code>/api/config</code> leaves <code>api_keys</code> out so a round-trip save cannot wipe them.</p>
+
+          <h3 id="pdu-test">PDU test</h3>
+          <pre><code>{ "host": "10.0.1.11", "community": "public", "snmp_version": "2c" }</code></pre>
+          <p><code>community</code> defaults to <code>public</code>. <code>snmp_version</code> is optional (<code>1</code>, <code>2c</code>, <code>3</code>); omit it to use the global SNMP version. Success:</p>
+          <pre><code>{ "ok": true, "raw_value": 241, "power_kw": 2.41 }</code></pre>
+          <p>Failure is still HTTP 200: <code>{"ok": false, "error": "..."}</code>.</p>
+          <p><span class="method post">POST</span> <code>/api/test/pdu/all</code> takes no body:</p>
+          <pre><code>{
+  "results": [
+    {
+      "rack": "Rack A",
+      "name": "PDU A1",
+      "host": "10.0.1.11",
+      "ok": true,
+      "error": null,
+      "raw_value": 120,
+      "power_kw": 1.2
+    }
+  ]
+}</code></pre>
+
+          <h3 id="alerts">Alerts</h3>
+          <p><span class="method post">POST</span> <code>/api/test/smtp</code> and <span class="method post">POST</span> <code>/api/test/webhooks</code> take no body. Success is <code>{"ok": true}</code>. 400 if SMTP or webhooks are not configured. 500 if the send fails.</p>
+
+          <h3 id="keys">API keys</h3>
+          <p><span class="method get">GET</span> <code>/api/keys</code>:</p>
+          <pre><code>{
+  "keys": [
+    {
+      "id": "uuid",
+      "name": "grafana",
+      "description": "read-only",
+      "prefix": "rpm_abc12345",
+      "created_at": "2026-11-27T22:00:00+00:00",
+      "expires_at": "2027-11-27T22:00:00+00:00",
+      "last_used_at": null,
+      "expired": false
+    }
+  ]
+}</code></pre>
+          <p><span class="method post">POST</span> <code>/api/keys</code> returns 201:</p>
+          <pre><code>{
+  "name": "grafana",
+  "expires_at": "2027-11-27T22:00:00+00:00",
+  "description": ""
+}</code></pre>
+          <p><code>expires_at</code> is required, must be in the future, and must be within 10 years. ISO 8601; a missing timezone is treated as UTC. Name is required, unique ignoring case, max 80 characters. Description max 200.</p>
+          <p>Response (the secret is only here):</p>
+          <pre><code>{
+  "key": "rpm_...",
+  "api_key": { "id": "uuid", "name": "grafana", "prefix": "rpm_...", "expired": false }
+}</code></pre>
+          <p><span class="method patch">PATCH</span> <code>/api/keys/{id}</code> takes any of <code>name</code>, <code>expires_at</code>, <code>description</code>. Response is <code>{"api_key": { ... }}</code>. 404 if the id is unknown. 400 on a duplicate name or a bad expiration.</p>
+          <p><span class="method delete">DELETE</span> <code>/api/keys/{id}</code> returns <code>{"ok": true}</code>. 404 if the id is unknown.</p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>Rack Power Monitor v{{ version }}</span>
+      <span>API reference</span>
+    </footer>
+  </div>
+</body>
+</html>

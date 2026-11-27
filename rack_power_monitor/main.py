@@ -67,7 +67,13 @@ async def lifespan(_app: FastAPI):
     await poller.stop()
 
 
-app = FastAPI(title="Rack Power Monitor", version=__version__, lifespan=lifespan)
+app = FastAPI(
+    title="Rack Power Monitor",
+    version=__version__,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -138,6 +144,15 @@ async def config_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
         "config.html",
+        {"version": __version__},
+    )
+
+
+@app.get("/docs", response_class=HTMLResponse)
+async def docs_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request,
+        "docs.html",
         {"version": __version__},
     )
 
