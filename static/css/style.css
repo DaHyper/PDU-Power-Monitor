@@ -148,6 +148,7 @@ body {
 .btn-secondary:hover { background: var(--surface-3); }
 
 .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8125rem; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .btn-danger {
   background: transparent;
@@ -643,6 +644,86 @@ input:focus, select:focus {
   border: 1px solid var(--red);
 }
 
+.expiry-presets {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.api-key-reveal {
+  background: var(--yellow-dim);
+  border: 1px solid var(--yellow);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.api-key-reveal strong {
+  color: var(--yellow);
+}
+
+.api-key-secret-row {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.api-key-secret-row input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.api-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.api-key-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.api-key-item-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.api-key-item h3 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.api-key-prefix {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.api-key-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.key-status {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+}
+
+.key-status.active { background: var(--green-dim); color: var(--green); }
+.key-status.expired { background: var(--red-dim); color: var(--red); }
+
 .maintenance-banner {
   background: var(--yellow-dim);
   border: 1px solid var(--yellow);
@@ -711,6 +792,87 @@ input:focus, select:focus {
   background: var(--surface-2);
   border-radius: 6px;
   border: 1px dashed var(--border);
+}
+
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.history-toolbar-label {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.history-ranges {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.history-ranges button {
+  font-family: inherit;
+  font-size: 0.75rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.history-ranges button.active {
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.period-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.period-stat {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+  min-width: 0;
+}
+
+.period-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.period-avg {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.period-avg span {
+  font-weight: 400;
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+
+.period-detail {
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+@media (max-width: 520px) {
+  .period-stats { grid-template-columns: 1fr 1fr; }
 }
 
 .snmp-v3-panel {

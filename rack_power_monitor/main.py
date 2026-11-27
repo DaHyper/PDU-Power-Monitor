@@ -7,8 +7,9 @@ from pathlib import Path
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Security, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -17,7 +18,18 @@ import yaml
 
 from rack_power_monitor import __version__
 from rack_power_monitor.alerts import AlertNotifier
+from rack_power_monitor.api_keys import (
+    ApiKeyError,
+    ApiKeyNotFound,
+    create_api_key,
+    delete_api_key,
+    extract_api_key,
+    match_api_key,
+    public_api_key,
+    update_api_key,
+)
 from rack_power_monitor.config import (
+    ApiKeyConfig,
     PduConfig,
     config_to_dict,
     config_to_yaml,
@@ -77,6 +89,39 @@ class PduTestRequest(BaseModel):
     host: str
     community: str = "public"
     snmp_version: str | None = None
+
+
+class ApiKeyCreate(BaseModel):
+    name: str
+    expires_at: str
+    description: str = ""
+
+
+class ApiKeyUpdate(BaseModel):
+    name: str | None = None
+    expires_at: str | None = None
+    description: str | None = None
+
+
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False, scheme_name="ApiKey")
+
+
+def _api_key_http_error(exc: ApiKeyError, status_code: int = 400) -> HTTPException:
+    headers = {"WWW-Authenticate": "ApiKey"} if status_code == 401 else None
+    return HTTPException(status_code=status_code, detail=str(exc), headers=headers)
+
+
+def require_api_key(
+    x_api_key: str | None = Security(_api_key_header),
+    authorization: str | None = Header(default=None),
+) -> ApiKeyConfig:
+    try:
+        token = extract_api_key(x_api_key, authorization)
+        record = match_api_key(poller.config.api_keys, token)
+    except ApiKeyError as exc:
+        raise _api_key_http_error(exc, status_code=401) from exc
+    poller.mark_api_key_used(record.id)
+    return record
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -220,6 +265,148 @@ async def api_test_smtp() -> JSONResponse:
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return JSONResponse({"ok": True})
+
+
+@app.get("/api/keys")
+async def api_list_keys() -> JSONResponse:
+    keys = [public_api_key(key) for key in poller.config.api_keys]
+    return JSONResponse({"keys": keys})
+
+
+@app.post("/api/keys", status_code=201)
+async def api_create_key(body: ApiKeyCreate) -> JSONResponse:
+    try:
+        token, record = create_api_key(
+            body.name,
+            body.expires_at,
+            body.description,
+            list(poller.config.api_keys),
+        )
+
+        def add(existing: list[ApiKeyConfig]) -> list[ApiKeyConfig]:
+            if any(key.name.casefold() == record.name.casefold() for key in existing):
+                raise ApiKeyError("An API key with this name already exists")
+            return [*existing, record]
+
+        poller.mutate_api_keys(add)
+    except ApiKeyError as exc:
+        raise _api_key_http_error(exc) from exc
+    return JSONResponse(
+        {"key": token, "api_key": public_api_key(record)},
+        status_code=201,
+    )
+
+
+@app.patch("/api/keys/{key_id}")
+async def api_update_key(key_id: str, body: ApiKeyUpdate) -> JSONResponse:
+    try:
+        updated = poller.mutate_api_keys(
+            lambda existing: update_api_key(
+                existing,
+                key_id,
+                name=body.name,
+                expires_at=body.expires_at,
+                description=body.description,
+            )
+        )
+    except ApiKeyNotFound as exc:
+        raise _api_key_http_error(exc, status_code=404) from exc
+    except ApiKeyError as exc:
+        raise _api_key_http_error(exc) from exc
+    record = next(key for key in updated if key.id == key_id)
+    return JSONResponse({"api_key": public_api_key(record)})
+
+
+@app.delete("/api/keys/{key_id}")
+async def api_delete_key(key_id: str) -> JSONResponse:
+    try:
+        poller.mutate_api_keys(lambda existing: delete_api_key(existing, key_id))
+    except ApiKeyNotFound as exc:
+        raise _api_key_http_error(exc, status_code=404) from exc
+    return JSONResponse({"ok": True})
+
+
+def _kw(value: float | None) -> float | None:
+    if value is None:
+        return None
+    return round(value, 3)
+
+
+def rack_power_payload(state) -> dict[str, object]:
+    """Current kW for every rack, plus the sum. No per-PDU breakdown."""
+    racks = [{"name": rack.name, "power_kw": _kw(rack.power_kw)} for rack in state.racks]
+    known = [rack.power_kw for rack in state.racks if rack.power_kw is not None]
+    total = round(sum(known), 3) if known else None
+    return {"total_kw": total, "racks": racks}
+
+
+def pdu_power_payload(state) -> dict[str, object]:
+    """Current kW for each PDU. Separate from the rack summary."""
+    pdus = [
+        {"rack": rack.name, "name": pdu.name, "power_kw": _kw(pdu.power_kw)}
+        for rack in state.racks
+        for pdu in rack.pdus
+    ]
+    return {"pdus": pdus}
+
+
+_HISTORY_RANGES = {
+    "24h": "samples",
+    "hourly": "hourly",
+    "daily": "daily",
+    "weekly": "weekly",
+    "monthly": "monthly",
+}
+
+
+def history_payload(state, range_name: str | None = None) -> dict[str, object]:
+    """Saved kW over time for each rack. Same series the dashboard charts."""
+    selected = None
+    if range_name is not None:
+        selected = _HISTORY_RANGES.get(range_name)
+        if selected is None:
+            choices = ", ".join(_HISTORY_RANGES)
+            raise ValueError(f"range must be one of: {choices}")
+
+    racks = []
+    for rack in state.racks:
+        periods = state.periods.get(rack.name) or {}
+        series = {
+            "samples": list(state.history.get(rack.name) or []),
+            "hourly": list(periods.get("hourly") or []),
+            "daily": list(periods.get("daily") or []),
+            "weekly": list(periods.get("weekly") or []),
+            "monthly": list(periods.get("monthly") or []),
+        }
+        entry: dict[str, object] = {"name": rack.name}
+        if selected is None:
+            entry.update(series)
+        else:
+            entry[selected] = series[selected]
+        racks.append(entry)
+    return {"racks": racks}
+
+
+@app.get("/v1/power")
+async def v1_power(_key: ApiKeyConfig = Depends(require_api_key)) -> JSONResponse:
+    return JSONResponse(rack_power_payload(poller.get_state()))
+
+
+@app.get("/v1/pdus")
+async def v1_pdus(_key: ApiKeyConfig = Depends(require_api_key)) -> JSONResponse:
+    return JSONResponse(pdu_power_payload(poller.get_state()))
+
+
+@app.get("/v1/history")
+async def v1_history(
+    _key: ApiKeyConfig = Depends(require_api_key),
+    range_name: str | None = Query(default=None, alias="range"),
+) -> JSONResponse:
+    try:
+        payload = history_payload(poller.get_state(), range_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(payload)
 
 
 @app.post("/api/test/webhooks")

@@ -150,6 +150,11 @@ activemq-data/
 # Rack Power Monitor local config (contains SNMP communities and SMTP credentials)
 config.yaml
 
+# Power history written next to the config file
+history.json
+history.json.tmp
+history.json.bak
+
 # Environments
 .env
 .envrc

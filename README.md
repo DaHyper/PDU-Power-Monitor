@@ -10,10 +10,11 @@ Per-rack power monitoring for APC PDUs. Combines **kW draw** across multiple PDU
 - **Configuration UI** for PDUs, thresholds, poll interval, and SMTP alerts
 - **Email alerts** with cooldown (warning, critical, PDU unreachable, recovery)
 - **Webhook alerts** for Slack, Discord, or custom JSON endpoints
-- **24-hour power history** sparkline per rack on the dashboard
+- **Power history** saved across restarts — 24-hour chart plus hourly, daily, weekly, and monthly average, peak, and energy
 - **SNMP v3** support (auth/priv protocols configurable)
 - **Maintenance mode** to silence alerts during planned work
 - **Config export/import** (download/upload YAML from the config page)
+- **External API** with named, expiring keys (the secret is shown once)
 - **Stale/unreachable PDUs** are clearly flagged — never silently shown as zero
 - Single **YAML config file** — no hardcoded IPs or credentials
 
@@ -61,8 +62,13 @@ Open http://localhost:8080 for the dashboard and http://localhost:8080/config fo
 cp config.example.yaml config.yaml
 # edit config.yaml
 docker build -t rack-power-monitor .
-docker run -d -p 8080:8080 -v $(pwd)/config.yaml:/app/config.yaml rack-power-monitor
+docker run -d -p 8080:8080 \
+  -v $(pwd)/config.yaml:/app/config.yaml \
+  -v $(pwd)/data:/app/data \
+  rack-power-monitor
 ```
+
+History is stored in `data/history.json` inside the container (`/app/data`). Mount that directory so it survives container recreation.
 
 ## Configuration
 
@@ -87,7 +93,15 @@ Per rack, combined instantaneous power from all reachable PDUs:
 - **Warning** (yellow): at or above warning threshold
 - **Danger** (red): at or above critical threshold (default 3.0 kW)
 
-> **Note:** Colo caps are almost always **kW** (instantaneous draw), not kWh (energy over time). Rack Power Monitor tracks kW draw. Energy OID is polled for display but not used for threshold alerts in v1.
+> **Note:** Colo caps are almost always **kW** (instantaneous draw), not kWh (energy over time). Threshold alerts use kW draw. The dashboard also keeps energy (kWh) estimated by integrating sampled kW.
+
+### History
+
+Readings are written to `history.json` next to the config file. Set `RACK_POWER_MONITOR_HISTORY` to use a different path. In Docker the default path is `/app/data/history.json`.
+
+Each rack stores average, minimum, peak kW, and energy for the current hour, day, week, and month. Older buckets are kept so the chart can switch range: 14 days of hours, 400 days, 2 years of weeks, and 3 years of months. The 24-hour chart uses the raw samples. Periods follow the server's local timezone, and weeks start on Monday.
+
+Energy is not counted across a gap longer than three poll intervals, so time the app was stopped is not treated as continuous load.
 
 ## API endpoints
 
@@ -102,6 +116,31 @@ Per rack, combined instantaneous power from all reachable PDUs:
 | POST | `/api/test/webhooks` | Send test webhook |
 | GET | `/api/config/export` | Download config as YAML |
 | POST | `/api/config/import` | Upload and apply YAML config |
+| GET | `/api/keys` | List API keys (name, prefix, expiration — never the secret) |
+| POST | `/api/keys` | Create a key. The response includes the secret once |
+| PATCH | `/api/keys/{id}` | Rename a key or change its note or expiration |
+| DELETE | `/api/keys/{id}` | Revoke a key |
+
+### External API
+
+Callers send a key created on the Configuration page. Each key needs a name and an expiration date. The secret is returned once at creation and is not shown again. A key can read current kW and the saved history. It cannot change settings or trigger a poll.
+
+`GET /v1/power` is the draw across every rack. PDU detail is a separate call, `GET /v1/pdus`. History is another call, `GET /v1/history`.
+
+```bash
+curl -H "X-API-Key: rpm_..." http://localhost:8080/v1/power
+# or: -H "Authorization: Bearer rpm_..."
+curl -H "X-API-Key: rpm_..." http://localhost:8080/v1/pdus
+curl -H "X-API-Key: rpm_..." "http://localhost:8080/v1/history?range=daily"
+```
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/v1/power` | Current kW total and each rack |
+| GET | `/v1/pdus` | Current kW for each PDU |
+| GET | `/v1/history` | kW over time for each rack. Optional `range`: `24h`, `hourly`, `daily`, `weekly`, `monthly` |
+
+`24h` is the raw samples (`t`, `kw`). The other ranges are each bucket’s average, minimum, maximum, and energy (`avg_kw`, `min_kw`, `max_kw`, `kwh`). Omit `range` to get every series.
 
 ## Project structure
 

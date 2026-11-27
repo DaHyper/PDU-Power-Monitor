@@ -11,6 +11,7 @@ COPY config.example.yaml ./
 RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir .
 
 ENV RACK_POWER_MONITOR_CONFIG=/app/config.yaml
+ENV RACK_POWER_MONITOR_HISTORY=/app/data/history.json
 
 EXPOSE 8080
 

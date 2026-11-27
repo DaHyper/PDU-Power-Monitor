@@ -34,6 +34,16 @@
 
     <main class="main">
       <div id="maintenance-banner" class="maintenance-banner" hidden></div>
+      <div class="history-toolbar">
+        <span class="history-toolbar-label">History</span>
+        <div class="history-ranges" id="history-ranges">
+          <button type="button" data-range="24h" class="active">24h</button>
+          <button type="button" data-range="hourly">Hourly</button>
+          <button type="button" data-range="daily">Daily</button>
+          <button type="button" data-range="weekly">Weekly</button>
+          <button type="button" data-range="monthly">Monthly</button>
+        </div>
+      </div>
       <div class="rack-grid" id="rack-grid">
         <p class="loading">Loading rack data…</p>
       </div>

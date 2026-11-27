@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,20 @@ class ServerConfig:
 
 
 @dataclass
+class ApiKeyConfig:
+    """Stored API credential. The secret itself is never kept, only its hash."""
+
+    id: str
+    name: str
+    key_hash: str
+    prefix: str
+    created_at: str
+    expires_at: str
+    description: str = ""
+    last_used_at: str = ""
+
+
+@dataclass
 class AppConfig:
     poll_interval_seconds: int = 60
     alert_cooldown_minutes: int = 15
@@ -93,6 +108,7 @@ class AppConfig:
     webhooks: list[WebhookConfig] = field(default_factory=list)
     maintenance: MaintenanceConfig = field(default_factory=MaintenanceConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    api_keys: list[ApiKeyConfig] = field(default_factory=list)
 
 
 def _parse_pdu(data: dict[str, Any]) -> PduConfig:
@@ -176,6 +192,63 @@ def _parse_maintenance(data: dict[str, Any] | None) -> MaintenanceConfig:
     )
 
 
+def _as_iso(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc).isoformat()
+    return str(value).strip()
+
+
+def _parse_api_key(data: dict[str, Any]) -> ApiKeyConfig | None:
+    key_hash = str(data.get("key_hash") or "").strip()
+    if not key_hash:
+        return None
+    name = str(data.get("name") or "").strip() or "Untitled"
+    return ApiKeyConfig(
+        id=str(data.get("id") or "").strip(),
+        name=name,
+        key_hash=key_hash,
+        prefix=str(data.get("prefix") or "").strip(),
+        created_at=_as_iso(data.get("created_at")),
+        expires_at=_as_iso(data.get("expires_at")),
+        description=str(data.get("description") or "").strip(),
+        last_used_at=_as_iso(data.get("last_used_at")),
+    )
+
+
+def _parse_api_keys(data: Any) -> list[ApiKeyConfig]:
+    if not isinstance(data, list):
+        return []
+    keys: list[ApiKeyConfig] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        key = _parse_api_key(item)
+        if key is not None and key.id:
+            keys.append(key)
+    return keys
+
+
+def api_key_to_dict(key: ApiKeyConfig, *, include_hash: bool = True) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": key.id,
+        "name": key.name,
+        "description": key.description,
+        "prefix": key.prefix,
+        "created_at": key.created_at,
+        "expires_at": key.expires_at,
+        "last_used_at": key.last_used_at or None,
+    }
+    if include_hash:
+        data["key_hash"] = key.key_hash
+    return data
+
+
 def _parse_server(data: dict[str, Any] | None) -> ServerConfig:
     data = data or {}
     return ServerConfig(
@@ -208,6 +281,7 @@ def load_config(path: str | Path) -> AppConfig:
         webhooks=[_parse_webhook(w) for w in raw.get("webhooks", [])],
         maintenance=_parse_maintenance(raw.get("maintenance")),
         server=_parse_server(raw.get("server")),
+        api_keys=_parse_api_keys(raw.get("api_keys")),
     )
 
 
@@ -223,7 +297,7 @@ def config_to_dict(config: AppConfig, mask_secrets: bool = True) -> dict[str, An
         if v3_priv:
             v3_priv = "********"
 
-    return {
+    payload = {
         "poll_interval_seconds": config.poll_interval_seconds,
         "alert_cooldown_minutes": config.alert_cooldown_minutes,
         "alert_hold_enabled": config.alert_hold_enabled,
@@ -293,6 +367,15 @@ def config_to_dict(config: AppConfig, mask_secrets: bool = True) -> dict[str, An
             "config_path": config.server.config_path,
         },
     }
+    return _with_api_keys(payload, config, mask_secrets)
+
+
+def _with_api_keys(payload: dict[str, Any], config: AppConfig, mask_secrets: bool) -> dict[str, Any]:
+    # The config page round-trips this payload on save. Leave keys out of the
+    # masked view so a save cannot strip hashes or reveal them in the browser.
+    if not mask_secrets:
+        payload["api_keys"] = [api_key_to_dict(key) for key in config.api_keys]
+    return payload
 
 
 def config_to_yaml(config: AppConfig, mask_secrets: bool = False) -> str:
@@ -358,4 +441,30 @@ def merge_config_update(current: AppConfig, update: dict[str, Any]) -> dict[str,
     if "server" in deep:
         merged["server"].update(deep["server"])
 
+    if "api_keys" in deep:
+        merged["api_keys"] = _merge_api_key_rows(merged.get("api_keys") or [], deep["api_keys"])
+
+    return merged
+
+
+def _merge_api_key_rows(current: list[Any], update: Any) -> list[dict[str, Any]]:
+    """Keep stored hashes when a client sends key metadata without the hash."""
+    if not isinstance(update, list):
+        return [row for row in current if isinstance(row, dict)]
+    by_id = {
+        row.get("id"): row
+        for row in current
+        if isinstance(row, dict) and row.get("id")
+    }
+    merged: list[dict[str, Any]] = []
+    for item in update:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        if not row.get("key_hash"):
+            prev = by_id.get(row.get("id"))
+            if not prev or not prev.get("key_hash"):
+                continue
+            row["key_hash"] = prev["key_hash"]
+        merged.append(row)
     return merged

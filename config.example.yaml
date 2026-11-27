@@ -80,3 +80,7 @@ server:
   host: "0.0.0.0"
   port: 8080
   config_path: "config.yaml"
+
+# External API keys are created on the Configuration page.
+# Only a hash is stored. The secret is shown once, at creation, and cannot be displayed again.
+api_keys: []

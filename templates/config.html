@@ -193,6 +193,38 @@
               </label>
             </div>
           </section>
+
+          <section class="panel" id="api-access-panel">
+            <h2>API access</h2>
+            <p class="panel-desc">Let another program read rack power. Each key needs a name and an expiration date. The secret is shown once, when you generate it, and is not stored where it can be displayed again.</p>
+            <div id="api-key-reveal" class="api-key-reveal" hidden></div>
+            <form id="api-key-form" class="form-stack" autocomplete="off">
+              <div class="form-row">
+                <label>
+                  Key name
+                  <input type="text" id="api-key-name" maxlength="80" required placeholder="Grafana">
+                </label>
+                <label>
+                  Expires
+                  <input type="datetime-local" id="api-key-expires" required>
+                </label>
+              </div>
+              <div class="expiry-presets">
+                <button class="btn btn-secondary btn-sm" type="button" data-expiry-days="30">30 days</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-expiry-days="90">90 days</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-expiry-days="365">1 year</button>
+              </div>
+              <label>
+                Note
+                <input type="text" id="api-key-description" maxlength="200" placeholder="Optional — where this key is used">
+              </label>
+              <div class="panel-actions">
+                <button class="btn btn-primary" id="api-key-create" type="submit">Generate API key</button>
+              </div>
+            </form>
+            <p class="hint">A key can read current kW and saved history. <code>GET /v1/power</code> is the total and each rack. <code>GET /v1/pdus</code> is each PDU. <code>GET /v1/history</code> is kW over time for each rack — add <code>?range=24h</code>, <code>hourly</code>, <code>daily</code>, <code>weekly</code>, or <code>monthly</code> to pull one series. Send the secret in <code>X-API-Key</code> or <code>Authorization: Bearer</code>. Generating a key saves it immediately.</p>
+            <div id="api-key-list" class="api-key-list"></div>
+          </section>
         </div>
 
         <div class="config-right">

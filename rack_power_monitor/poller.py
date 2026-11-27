@@ -4,13 +4,22 @@ import asyncio
 import logging
 import threading
 import time
-from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from rack_power_monitor.alerts import AlertNotifier
+from rack_power_monitor.history import PowerHistory, history_path_for
 from rack_power_monitor.maintenance import is_maintenance_active, should_silence_alerts
-from rack_power_monitor.config import AppConfig, PduConfig, RackConfig, load_config
+from rack_power_monitor.config import (
+    ApiKeyConfig,
+    AppConfig,
+    PduConfig,
+    RackConfig,
+    api_key_to_dict,
+    config_to_dict,
+    load_config,
+    save_config,
+)
 from rack_power_monitor.models import DashboardState, PduReading, PduStatus, RackReading, RackStatus
 from rack_power_monitor.snmp_client import poll_pdu_power_energy
 
@@ -187,54 +196,20 @@ class AlertTracker:
                 self._pdu_state[pdu_key] = curr_pdu
 
 
-class HistoryBuffer:
-    """Ring buffer of rack power readings for sparkline display."""
-
-    def __init__(self, max_points: int = 1440) -> None:
-        self.max_points = max_points
-        self._data: dict[str, deque[dict[str, Any]]] = {}
-
-    def add(self, rack_name: str, power_kw: float | None, timestamp: datetime) -> None:
-        if rack_name not in self._data:
-            self._data[rack_name] = deque(maxlen=self.max_points)
-        self._data[rack_name].append(
-            {
-                "t": timestamp.isoformat(),
-                "kw": power_kw,
-            }
-        )
-
-    def snapshot(self, hours: float = 24) -> dict[str, list[dict[str, Any]]]:
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-        result: dict[str, list[dict[str, Any]]] = {}
-        for name, points in self._data.items():
-            filtered = []
-            for point in points:
-                try:
-                    ts = datetime.fromisoformat(point["t"].replace("Z", "+00:00"))
-                    if ts.tzinfo is None:
-                        ts = ts.replace(tzinfo=timezone.utc)
-                except (ValueError, KeyError):
-                    continue
-                if ts >= cutoff:
-                    filtered.append(point)
-            result[name] = filtered
-        return result
-
-
 class Poller:
     def __init__(self, config_path: str) -> None:
         self.config_path = config_path
         self._config = load_config(config_path)
         self._lock = threading.Lock()
         self._state = DashboardState(poll_interval_seconds=self._config.poll_interval_seconds)
-        self._history = HistoryBuffer()
+        self._history = PowerHistory(history_path_for(config_path))
         self._alert_tracker = AlertTracker(
             self._config.alert_cooldown_minutes,
             self._config.alert_hold_enabled,
             self._config.alert_hold_minutes,
         )
         self._last_pdu_readings: dict[str, PduReading] = {}
+        self._api_key_persist_at: dict[str, datetime] = {}
         self._task: asyncio.Task[None] | None = None
         self._stop: asyncio.Event | None = None
         self._init_state_from_config()
@@ -248,15 +223,57 @@ class Poller:
         with self._lock:
             config = self._config
             maintenance = config.maintenance
+            names = {rack.name for rack in self._state.racks}
             return DashboardState(
                 racks=list(self._state.racks),
                 last_poll=self._state.last_poll,
                 poll_interval_seconds=self._state.poll_interval_seconds,
-                history=self._history.snapshot(hours=24),
+                history={
+                    name: points
+                    for name, points in self._history.samples(hours=24).items()
+                    if name in names
+                },
+                periods={
+                    name: periods
+                    for name, periods in self._history.periods().items()
+                    if name in names
+                },
                 maintenance_enabled=is_maintenance_active(maintenance),
                 maintenance_message=maintenance.message if is_maintenance_active(maintenance) else "",
                 alerts_silenced=should_silence_alerts(maintenance),
             )
+
+    def mutate_api_keys(
+        self,
+        mutator: Callable[[list[ApiKeyConfig]], list[ApiKeyConfig]],
+    ) -> list[ApiKeyConfig]:
+        """Replace API keys and write config without clearing live readings."""
+        with self._lock:
+            updated = mutator(list(self._config.api_keys))
+            data = config_to_dict(self._config, mask_secrets=False)
+            data["api_keys"] = [api_key_to_dict(key) for key in updated]
+            saved = save_config(self.config_path, data)
+            self._config = saved
+            return list(saved.api_keys)
+
+    def mark_api_key_used(self, key_id: str) -> None:
+        with self._lock:
+            now = datetime.now(timezone.utc)
+            target = next((key for key in self._config.api_keys if key.id == key_id), None)
+            if target is None:
+                return
+            target.last_used_at = now.isoformat()
+            last_write = self._api_key_persist_at.get(key_id)
+            if last_write is not None and (now - last_write) < timedelta(seconds=60):
+                return
+            data = config_to_dict(self._config, mask_secrets=False)
+            try:
+                saved = save_config(self.config_path, data)
+            except Exception:
+                logger.exception("Failed to record API key use")
+                return
+            self._config = saved
+            self._api_key_persist_at[key_id] = now
 
     def reload_config(self) -> None:
         with self._lock:
@@ -310,6 +327,8 @@ class Poller:
                 pass
             self._task = None
         self._stop = None
+        with self._lock:
+            self._history.save()
 
     async def poll_now(self) -> DashboardState:
         await self._poll_once()
@@ -351,7 +370,13 @@ class Poller:
             self._state.racks = rack_readings
             self._state.last_poll = now
             for rack in rack_readings:
-                self._history.add(rack.name, rack.power_kw, now)
+                self._history.record(
+                    rack.name,
+                    rack.power_kw,
+                    now,
+                    config.poll_interval_seconds,
+                )
+            self._history.save()
 
     async def _read_pdu(self, pdu: PduConfig, config: AppConfig, now: datetime) -> PduReading:
         pdu_id = f"{pdu.host}:{pdu.name}"

@@ -363,8 +363,12 @@ function showStatus(msg, ok) {
 
 function esc(str) {
   const d = document.createElement("div");
-  d.textContent = str;
+  d.textContent = str ?? "";
   return d.innerHTML;
+}
+
+function escAttr(str) {
+  return esc(str).replace(/"/g, "&quot;");
 }
 
 document.getElementById("save-btn").addEventListener("click", async () => {
@@ -503,6 +507,7 @@ document.getElementById("import-config-input").addEventListener("change", async 
     config = data.config;
     buildPduRows();
     render();
+    loadApiKeys().catch((err) => showStatus(err.message, false));
     showStatus("Configuration imported.", true);
   } else {
     showStatus(data.detail || "Import failed.", false);
@@ -522,4 +527,220 @@ document.getElementById("test-smtp-btn").addEventListener("click", async () => {
   showStatus(res.ok ? "Test email sent." : (data.detail || "SMTP test failed."), res.ok);
 });
 
+let apiKeys = [];
+let editingKeyId = null;
+
+function formatWhen(iso) {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+function refreshExpiryMin() {
+  const input = document.getElementById("api-key-expires");
+  input.min = isoToLocalInput(new Date().toISOString());
+}
+
+function setExpiryDays(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  document.getElementById("api-key-expires").value = isoToLocalInput(d.toISOString());
+}
+
+async function loadApiKeys() {
+  const res = await fetch("/api/keys");
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || "Failed to load API keys");
+  apiKeys = data.keys || [];
+  renderApiKeyList();
+}
+
+function renderApiKeyList() {
+  const list = document.getElementById("api-key-list");
+  if (!apiKeys.length) {
+    list.innerHTML = '<p class="hint">No API keys yet.</p>';
+    return;
+  }
+  list.innerHTML = apiKeys
+    .map((key) => {
+      const status = key.expired
+        ? '<span class="key-status expired">Expired</span>'
+        : '<span class="key-status active">Active</span>';
+      const note = key.description ? `<p class="hint">${esc(key.description)}</p>` : "";
+      if (editingKeyId === key.id) {
+        return `
+          <form class="api-key-item api-key-edit" data-id="${escAttr(key.id)}" autocomplete="off">
+            <div class="form-stack">
+              <label>
+                Key name
+                <input type="text" class="api-key-edit-name" maxlength="80" required value="${escAttr(key.name)}">
+              </label>
+              <label>
+                Expires
+                <input type="datetime-local" class="api-key-edit-expires" required value="${escAttr(isoToLocalInput(key.expires_at))}">
+              </label>
+              <label>
+                Note
+                <input type="text" class="api-key-edit-description" maxlength="200" value="${escAttr(key.description || "")}">
+              </label>
+              <p class="api-key-prefix">${esc(key.prefix)}…</p>
+              <div class="api-key-actions">
+                <button class="btn btn-primary btn-sm" type="submit">Save key</button>
+                <button class="btn btn-secondary btn-sm api-key-cancel" type="button">Cancel</button>
+              </div>
+            </div>
+          </form>`;
+      }
+      return `
+        <div class="api-key-item" data-id="${escAttr(key.id)}">
+          <div class="api-key-item-header">
+            <h3>${esc(key.name)}</h3>
+            ${status}
+          </div>
+          <p class="api-key-prefix">${esc(key.prefix)}…</p>
+          ${note}
+          <p class="hint">Created ${esc(formatWhen(key.created_at))} · Expires ${esc(formatWhen(key.expires_at))} · Last used ${esc(key.last_used_at ? formatWhen(key.last_used_at) : "never")}</p>
+          <div class="api-key-actions">
+            <button class="btn btn-secondary btn-sm api-key-edit-btn" type="button">Edit</button>
+            <button class="btn btn-danger btn-sm api-key-revoke" type="button">Revoke</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  list.querySelectorAll(".api-key-edit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingKeyId = btn.closest(".api-key-item").dataset.id;
+      renderApiKeyList();
+    });
+  });
+  list.querySelectorAll(".api-key-cancel").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingKeyId = null;
+      renderApiKeyList();
+    });
+  });
+  list.querySelectorAll(".api-key-edit").forEach((form) => {
+    form.addEventListener("submit", (event) => saveApiKeyEdit(event, form));
+  });
+  list.querySelectorAll(".api-key-revoke").forEach((btn) => {
+    btn.addEventListener("click", () => revokeApiKey(btn.closest(".api-key-item").dataset.id));
+  });
+}
+
+function showApiKeyReveal(secret) {
+  const box = document.getElementById("api-key-reveal");
+  box.hidden = false;
+  box.innerHTML = `
+    <strong>Copy this key now. It will not be shown again.</strong>
+    <div class="api-key-secret-row">
+      <input id="api-key-secret-value" type="text" readonly spellcheck="false" autocomplete="off">
+      <button class="btn btn-secondary" id="api-key-copy" type="button">Copy</button>
+    </div>
+    <p class="hint">Example: <code>curl -H "X-API-Key: …" ${esc(window.location.origin)}/v1/power</code></p>
+    <button class="btn btn-primary btn-sm" id="api-key-dismiss" type="button">I've copied it</button>`;
+  const input = document.getElementById("api-key-secret-value");
+  input.value = secret;
+  document.getElementById("api-key-copy").addEventListener("click", async () => {
+    const value = input.value;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      input.focus();
+      input.select();
+    }
+    document.getElementById("api-key-copy").textContent = "Copied";
+  });
+  document.getElementById("api-key-dismiss").addEventListener("click", () => {
+    input.value = "";
+    box.innerHTML = "";
+    box.hidden = true;
+  });
+}
+
+async function errorDetail(res) {
+  const data = await res.json().catch(() => ({}));
+  if (typeof data.detail === "string") return data.detail;
+  return "Request failed.";
+}
+
+document.getElementById("api-key-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  refreshExpiryMin();
+  const button = document.getElementById("api-key-create");
+  button.disabled = true;
+  const body = {
+    name: document.getElementById("api-key-name").value,
+    expires_at: localInputToIso(document.getElementById("api-key-expires").value),
+    description: document.getElementById("api-key-description").value,
+  };
+  try {
+    const res = await fetch("/api/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showStatus(typeof data.detail === "string" ? data.detail : "Could not create API key.", false);
+      return;
+    }
+    if (!data.key) {
+      showStatus("The key was saved without returning a secret. Revoke it and create another.", false);
+      await loadApiKeys();
+      return;
+    }
+    document.getElementById("api-key-form").reset();
+    showApiKeyReveal(data.key);
+    await loadApiKeys();
+    showStatus("API key saved. Copy it now — it will not be shown again.", true);
+  } catch (err) {
+    showStatus(err.message, false);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelectorAll("[data-expiry-days]").forEach((btn) => {
+  btn.addEventListener("click", () => setExpiryDays(parseInt(btn.dataset.expiryDays, 10)));
+});
+
+async function saveApiKeyEdit(event, form) {
+  event.preventDefault();
+  const id = form.dataset.id;
+  const res = await fetch(`/api/keys/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: form.querySelector(".api-key-edit-name").value,
+      expires_at: localInputToIso(form.querySelector(".api-key-edit-expires").value),
+      description: form.querySelector(".api-key-edit-description").value,
+    }),
+  });
+  if (!res.ok) {
+    showStatus(await errorDetail(res), false);
+    return;
+  }
+  editingKeyId = null;
+  await loadApiKeys();
+  showStatus("API key updated. The secret was not changed.", true);
+}
+
+async function revokeApiKey(id) {
+  const key = apiKeys.find((item) => item.id === id);
+  const name = key ? key.name : "this key";
+  if (!window.confirm(`Revoke “${name}”? Programs using it will stop working.`)) return;
+  const res = await fetch(`/api/keys/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!res.ok) {
+    showStatus(await errorDetail(res), false);
+    return;
+  }
+  if (editingKeyId === id) editingKeyId = null;
+  await loadApiKeys();
+  showStatus("API key revoked.", true);
+}
+
+refreshExpiryMin();
 loadConfig().catch((err) => showStatus(err.message, false));
+loadApiKeys().catch((err) => showStatus(err.message, false));

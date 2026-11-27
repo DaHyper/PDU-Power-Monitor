@@ -6,6 +6,23 @@ const STATUS_LABELS = {
 };
 
 let pollTimer = null;
+let chartRange = "24h";
+let lastData = null;
+
+const CHART_LABELS = {
+  "24h": "Last 24 hours",
+  hourly: "Hourly averages",
+  daily: "Daily averages",
+  weekly: "Weekly averages",
+  monthly: "Monthly averages",
+};
+
+const PERIOD_STATS = [
+  ["hour", "This hour"],
+  ["day", "Today"],
+  ["week", "This week"],
+  ["month", "This month"],
+];
 
 async function fetchStatus() {
   const res = await fetch("/api/status");
@@ -18,36 +35,79 @@ function formatKw(value) {
   return value.toFixed(2);
 }
 
-function renderSparkline(points, warningKw, criticalKw) {
-  if (!points || points.length < 2) {
-    return '<div class="sparkline-wrap"><div class="sparkline-empty">Collecting 24h history…</div></div>';
-  }
+function formatKwh(value) {
+  if (value == null) return "—";
+  if (value >= 100) return value.toFixed(0);
+  if (value >= 10) return value.toFixed(1);
+  return value.toFixed(2);
+}
 
-  const valid = points.filter((p) => p.kw != null);
-  if (valid.length < 2) {
-    return '<div class="sparkline-wrap"><div class="sparkline-empty">Collecting 24h history…</div></div>';
+function chartSeries(samples, periods) {
+  if (chartRange === "24h") {
+    return { label: CHART_LABELS["24h"], points: samples || [] };
   }
+  const buckets = periods[chartRange] || [];
+  return {
+    label: CHART_LABELS[chartRange] || chartRange,
+    points: buckets
+      .filter((bucket) => bucket.avg_kw != null)
+      .map((bucket) => ({ t: bucket.start, kw: bucket.avg_kw })),
+  };
+}
+
+function renderPeriodStats(periods) {
+  const cells = PERIOD_STATS.map(([key, label]) => {
+    const bucket = periods && periods[key];
+    if (!bucket || !bucket.samples) {
+      return `
+        <div class="period-stat">
+          <div class="period-label">${label}</div>
+          <div class="period-avg">—</div>
+          <div class="period-detail">No samples yet</div>
+        </div>`;
+    }
+    return `
+      <div class="period-stat" title="${bucket.samples} samples">
+        <div class="period-label">${label}</div>
+        <div class="period-avg">${formatKw(bucket.avg_kw)} <span>kW avg</span></div>
+        <div class="period-detail">${formatKw(bucket.min_kw)}–${formatKw(bucket.max_kw)} kW</div>
+        <div class="period-detail">${formatKwh(bucket.kwh)} kWh</div>
+      </div>`;
+  }).join("");
+  return `<div class="period-stats">${cells}</div>`;
+}
+
+function renderSparkline(points, warningKw, criticalKw, label) {
+  const empty = `<div class="sparkline-wrap"><div class="sparkline-empty">Collecting ${label.toLowerCase()}…</div></div>`;
+  const valid = (points || []).filter((p) => p.kw != null);
+  if (!valid.length) return empty;
 
   const w = 300;
   const h = 52;
   const pad = 3;
   const maxY = Math.max(criticalKw * 1.15, ...valid.map((p) => p.kw), 0.5);
+  const yFor = (kw) => h - pad - (kw / maxY) * (h - pad * 2);
+  const warnY = yFor(warningKw);
+  const critY = yFor(criticalKw);
 
-  const coords = valid
-    .map((p, i) => {
-      const x = pad + (i / (valid.length - 1)) * (w - pad * 2);
-      const y = h - pad - (p.kw / maxY) * (h - pad * 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-
-  const warnY = h - pad - (warningKw / maxY) * (h - pad * 2);
-  const critY = h - pad - (criticalKw / maxY) * (h - pad * 2);
+  let series = "";
+  if (valid.length === 1) {
+    const y = yFor(valid[0].kw);
+    series = `<circle cx="${(w / 2).toFixed(1)}" cy="${y.toFixed(1)}" r="3" class="sparkline-line"/>`;
+  } else {
+    const coords = valid
+      .map((p, i) => {
+        const x = pad + (i / (valid.length - 1)) * (w - pad * 2);
+        return `${x.toFixed(1)},${yFor(p.kw).toFixed(1)}`;
+      })
+      .join(" ");
+    series = `<polyline points="${coords}" class="sparkline-line"/>`;
+  }
 
   return `
     <div class="sparkline-wrap">
       <div class="sparkline-header">
-        <span>Last 24 hours</span>
+        <span>${label}</span>
         <span class="sparkline-legend">
           <span class="legend-warn">— warn</span>
           <span class="legend-crit">— limit</span>
@@ -56,16 +116,18 @@ function renderSparkline(points, warningKw, criticalKw) {
       <svg class="sparkline" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
         <line x1="${pad}" y1="${warnY}" x2="${w - pad}" y2="${warnY}" class="sparkline-warn-line"/>
         <line x1="${pad}" y1="${critY}" x2="${w - pad}" y2="${critY}" class="sparkline-crit-line"/>
-        <polyline points="${coords}" class="sparkline-line"/>
+        ${series}
       </svg>
     </div>`;
 }
 
-function renderRackCard(rack, history) {
+function renderRackCard(rack, history, periods) {
   const status = rack.status || "unknown";
   const pct = rack.percent_of_limit ?? 0;
   const barWidth = Math.min(pct, 100);
-  const sparkline = renderSparkline(history, rack.warning_kw, rack.critical_kw);
+  const series = chartSeries(history, periods);
+  const sparkline = renderSparkline(series.points, rack.warning_kw, rack.critical_kw, series.label);
+  const periodStats = renderPeriodStats(periods);
 
   const pduHtml = rack.pdus
     .map((pdu) => {
@@ -104,6 +166,7 @@ function renderRackCard(rack, history) {
         <span>${pct}% of limit</span>
         <span class="headroom ${status}">${formatKw(rack.headroom_kw)} kW headroom</span>
       </div>
+      ${periodStats}
       ${sparkline}
       <div class="pdu-list">${pduHtml}</div>
     </div>`;
@@ -178,14 +241,16 @@ function updateLastPoll(iso) {
 }
 
 function render(data) {
+  lastData = data;
   const grid = document.getElementById("rack-grid");
   if (!data.racks || !data.racks.length) {
     grid.innerHTML = '<p class="loading">No racks configured. <a href="/config" style="color:var(--blue)">Add PDUs</a>.</p>';
     return;
   }
   const history = data.history || {};
+  const periods = data.periods || {};
   grid.innerHTML = data.racks
-    .map((rack) => renderRackCard(rack, history[rack.name] || []))
+    .map((rack) => renderRackCard(rack, history[rack.name] || [], periods[rack.name] || null))
     .join("");
   renderCombinedView(data.racks);
   updateMaintenanceBanner(data);
@@ -213,6 +278,16 @@ async function init() {
       `<p class="loading">Error loading data: ${err.message}</p>`;
   }
 }
+
+document.getElementById("history-ranges").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-range]");
+  if (!button) return;
+  chartRange = button.dataset.range;
+  document.querySelectorAll("#history-ranges button").forEach((el) => {
+    el.classList.toggle("active", el === button);
+  });
+  if (lastData) render(lastData);
+});
 
 document.getElementById("refresh-btn").addEventListener("click", async () => {
   const btn = document.getElementById("refresh-btn");
